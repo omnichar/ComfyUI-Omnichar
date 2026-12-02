@@ -22,7 +22,10 @@ REFS_INPUT = (REFS, {"forceInput": True})
 
 CATEGORY = "Omnichar"
 
-NOT_VERIFIED = "This licensed character hasn't been verified. Re-queue to check its license."
+NOT_VERIFIED = (
+    "This licensed character hasn't been verified. Enter its license key on Decode Character, "
+    "or its secret on Load Character, and queue again."
+)
 
 #: Character -> monotonic deadline. Kept beside the object, so nothing serialises it or the SDK.
 _verified: weakref.WeakKeyDictionary[Character, float] = weakref.WeakKeyDictionary()

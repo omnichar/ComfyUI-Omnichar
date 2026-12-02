@@ -1,8 +1,8 @@
 {
   "id": "e3f2b845-8f2c-4b5a-9caf-eac1029d3e7e",
   "revision": 0,
-  "last_node_id": 157,
-  "last_link_id": 313,
+  "last_node_id": 158,
+  "last_link_id": 314,
   "nodes": [
     {
       "id": 119,
@@ -902,7 +902,9 @@
         {
           "name": "sheet",
           "type": "IMAGE",
-          "links": []
+          "links": [
+            314
+          ]
         },
         {
           "name": "prompt",
@@ -1009,6 +1011,36 @@
         "auto",
         "auto"
       ]
+    },
+    {
+      "id": 158,
+      "type": "PreviewImage",
+      "pos": [
+        -1500,
+        6260
+      ],
+      "size": [
+        760,
+        470
+      ],
+      "flags": {},
+      "order": 20,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 314
+        }
+      ],
+      "outputs": [],
+      "title": "Character Sheet",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "PreviewImage"
+      },
+      "widgets_values": []
     }
   ],
   "links": [
@@ -1243,6 +1275,14 @@
       136,
       6,
       "IMAGE"
+    ],
+    [
+      314,
+      152,
+      3,
+      158,
+      0,
+      "IMAGE"
     ]
   ],
   "groups": [
@@ -1301,7 +1341,7 @@
         -1520,
         5540,
         1129.135148430409,
-        700.0442253425199
+        1240
       ],
       "color": "#3f789e",
       "flags": {}

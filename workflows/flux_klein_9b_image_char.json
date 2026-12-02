@@ -1,8 +1,8 @@
 {
   "id": "9f89756c-ffce-499a-accf-c9ccd1fa7977",
   "revision": 0,
-  "last_node_id": 19,
-  "last_link_id": 24,
+  "last_node_id": 20,
+  "last_link_id": 25,
   "nodes": [
     {
       "id": 2,
@@ -96,7 +96,6 @@
           "links": [
             5,
             6,
-            7,
             22
           ]
         }
@@ -514,7 +513,6 @@
           "name": "output",
           "type": "LATENT",
           "links": [
-            20,
             21
           ]
         },
@@ -625,7 +623,7 @@
           "name": "sheet",
           "type": "IMAGE",
           "links": [
-            11
+            25
           ]
         },
         {
@@ -683,6 +681,36 @@
       "widgets_values": [
         "ComfyUI"
       ]
+    },
+    {
+      "id": 20,
+      "type": "PreviewImage",
+      "pos": [
+        82,
+        860
+      ],
+      "size": [
+        760,
+        470
+      ],
+      "flags": {},
+      "order": 16,
+      "mode": 0,
+      "inputs": [
+        {
+          "name": "images",
+          "type": "IMAGE",
+          "link": 25
+        }
+      ],
+      "outputs": [],
+      "title": "Character Sheet",
+      "properties": {
+        "cnr_id": "comfy-core",
+        "ver": "0.30.0",
+        "Node name for S&R": "PreviewImage"
+      },
+      "widgets_values": []
     }
   ],
   "links": [
@@ -845,6 +873,14 @@
       19,
       0,
       "IMAGE"
+    ],
+    [
+      25,
+      5,
+      3,
+      20,
+      0,
+      "IMAGE"
     ]
   ],
   "groups": [
@@ -855,7 +891,7 @@
         10,
         0,
         1634.0697418306745,
-        826.2646078665039
+        1350
       ],
       "color": "#3f789e",
       "flags": {}

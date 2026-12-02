@@ -88,5 +88,12 @@ class OmnicharLoadCharacter:
             # Checked again on what was opened, so a file swapped in between is not let through.
             if licensed(opened) is None:
                 return (opened,)
+        opened = licensing.open_cached(path)
+        licensing.remember_output(opened, output)
+        found = licensing.license_of(opened)
+        # No stored secret: passed on unverified for Decode's key to clear; nodes refuse it till then.
+        if found is not None and licensing.secret_for(found.license_id) is None:
+            licensing.load_did_not_report(found.license_id)
+            return (opened,)
         name = licensing.label(char, char_path, path)
-        return (licensing.unlock(licensing.open_cached(path), name, output),)
+        return (licensing.unlock(opened, name, output),)

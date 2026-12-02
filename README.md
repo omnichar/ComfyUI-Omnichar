@@ -93,13 +93,18 @@ and both read the same files.
 | Node | Inputs | Outputs |
 | --- | --- | --- |
 | Load Character | `char`, `char_path`, `output` | `char` |
-| Decode Character | `char`, `style`, `clip`, `prompt`, `arch`, `max_references`, `size_from`, `fit`, `voice`, `audio_position` | `conditioning`, `references`, `refs`, `sheet`, `prompt`, `voice` |
+| Decode Character | `char`, `style`, `clip`, `prompt`, `arch`, `max_references`, `size_from`, `fit`, `voice`, `audio_position`, `license_key` | `conditioning`, `references`, `refs`, `sheet`, `prompt`, `voice` |
 | Character Reference | `refs`, `index` | `image`, `role`, `count` |
 | Character References Split | `refs` | `image_0` to `image_4`, `count` |
 | Character Reference Latent | `conditioning`, `refs`, `vae` | `conditioning` |
 | Apply Character LoRA | `model`, `clip`, `char`, `strength`, `arch`, `min_key_coverage` | `model`, `clip` |
 | Encode Character | `name`, `description`, `resolution`, `face`/`body`/`cloths` (3 slots each), `voice` | `char` |
 | Save Character | `char`, `filename`, `overwrite` | `path` |
+
+Decode Character's `sheet` is the character sheet Omnichar Cloud makes, in the same 1920x1080
+layout: references, a profile read from the description, a palette, the voice, the models the
+character works with and, for a licensed character, its license. Each reference tile is labelled
+with the image number the prompt uses. Every shipped workflow shows it in a Character Sheet preview.
 
 ## Guide
 
@@ -154,40 +159,54 @@ expect a likeness rather than a copy.
 - [MiniMax H3](workflows/minimax_h3_char_video.json), references in numbered slots, to a video
 - [Build a `.char` with a voice](workflows/voice/encode_char_with_voice.json), a face reference plus a voice clip from Load Audio
 - [MiniMax H3 with voice](workflows/voice/generate_with_voice_minimaxh3.json), the character's voice wired into `ref_audio_0`, to a talking video
-- [FLUX.2 Klein 9B with a licensed character](workflows/flux_klein_9b_image_licensed_char.json), the FLUX.2 graph with a note on entering the license secret
+- [FLUX.2 Klein 9B with a licensed character](workflows/flux_klein_9b_image_licensed_char.json), the FLUX.2 graph with a note on entering the license key
 
 ### Licensed characters
 
-A character licensed to you in Omnichar Cloud carries its license inside the `.char`. Before each
-run, Load Character sends the license ID from the file and your license secret to Omnichar, and
-the run goes ahead only if the license is valid for this character and output. The secret comes
-from the provider's share email, or from **Characters → Licensed → Local apps** in Omnichar Cloud.
+A character licensed to you in Omnichar Cloud carries its license inside the `.char`. Decode
+Character won't decode it without the license key: paste the key from the provider's share email
+(or from **Characters → Licensed → Local apps** in Omnichar Cloud) into `license_key`. Before each
+run, Decode Character sends the license ID from the file and that key to Omnichar, and decodes only
+if the license is valid for this character and output. With no key, or a key that isn't valid, the
+run stops on Decode Character.
 
-When you pick a licensed character, Load Character shows a status line and two buttons:
+The key is treated as a secret:
 
-- **Enter secret** opens a box for the secret. It is kept on this machine in
-  `ComfyUI/user/omnichar/licenses.json` (owner-only on Linux and macOS), and never goes into a
-  workflow, an image or a log.
-- **Forget** removes it.
+- It is never saved with the workflow, so it is not in a workflow file or the workflow copy inside a
+  saved image. Paste it again after you reopen the workflow.
+- Decode Character blanks it from the run's prompt before anything else runs on it, so the prompt
+  that history and saved images record carries an empty key. Keep any Save Image downstream of
+  Decode Character, as the shipped workflows do: a save node that runs before Decode could record
+  the key.
+- It is never stored on disk or written to a log.
+- If a run fails before Decode Character runs (say, Load Character can't open the file), ComfyUI's
+  history keeps that run's prompt, key included, in memory until ComfyUI restarts.
 
-Set `output` (under advanced) to `video` when the character feeds a video model, since a license
-can allow images only.
+Set `output` (under advanced on Load Character) to `video` when the character feeds a video model,
+since a license can allow images only.
 
-Each queued run reports one generation to the provider as soon as Load Character clears the
-license. That counts the run even if it fails later, and a batch of several images still counts
-as one. Two Load Character nodes on the same character in one run report once on ComfyUI versions
-that expose the running prompt to nodes; on older versions each node reports.
+Load Character can also keep a secret on this machine, for graphs that use a licensed character
+without decoding it (Apply Character LoRA, Save Character). Pick the character, click **Enter
+secret** and paste it; it is kept in `ComfyUI/user/omnichar/licenses.json` (owner-only on Linux and
+macOS). **Forget** removes it. A stored secret doesn't replace the key on Decode Character.
+
+Each queued run reports one generation to the provider as soon as the license is cleared. That
+counts the run even if it fails later, and a batch of several images still counts as one. Load and
+Decode on the same character report once per run; two Decode or two Load nodes on one character
+report once on ComfyUI versions that expose the running prompt to nodes, and once each on older
+versions.
 
 | Message | What to do |
 | --- | --- |
-| `<name>.char is licensed. Enter the license secret from the share email.` | Click Enter secret and paste it. |
+| `This licensed character can't be decoded: no license key was supplied. ...` | Paste the key into `license_key` on Decode Character. |
+| `This licensed character can't be decoded: the license key is not valid. ...` | Copy the key again from the share email. A test key doesn't work on a live license. |
+| `This licensed character can't be decoded: <reason>` | Omnichar's reason, such as a revoked or expired license. Ask the provider. |
 | `Can't reach OmniChar to check this license. Connect and try again.` | Get online, then queue again. A check from the last few minutes still counts. |
-| `Too many attempts. Try again in a few minutes.` | Wait, then check the secret you entered. |
-| `This licensed character hasn't been verified. Re-queue to check its license.` | Queue again so Load Character checks it. |
+| `Too many attempts. Try again in a few minutes.` | Wait, then check the key you entered. |
+| `This licensed character hasn't been verified. ...` | A node other than Decode got the character first. Enter the key on Decode Character, or the secret on Load Character, and queue again. |
 | `Update omnichar-sdk to use licensed characters.` | Run `pip install -U 'omnichar-sdk>=0.1.2,<0.2'` in ComfyUI's environment. |
-| Anything else, such as `This license was revoked by ...` | Omnichar's own reason. Ask the provider. |
 
-Unlicensed characters work as before and never touch the network. Try the
+Unlicensed characters work as before, ignore `license_key` and never touch the network. Try the
 [licensed FLUX.2 workflow](workflows/flux_klein_9b_image_licensed_char.json).
 
 ## Python Library

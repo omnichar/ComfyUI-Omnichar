@@ -76,7 +76,7 @@ BASELINE_PROMPT = {
     "in her thirties with short dark hair and a scar through her left eyebrow. in the rain",
 }
 BASELINE_IMAGES = {"ordinal": "0ea3667eabc41271", "token": "0ea3667eabc41271"}
-BASELINE_SHEET = "6bd60be9db1f0a98"
+SHEET_SHAPE = (1, 1080, 1920, 3)
 BASELINE_PICK = ("c8b5fc75b40aa8a1", "body", 2)
 BASELINE_SPLIT = ["1ef26d78ce4aa4ef", "c8b5fc75b40aa8a1", None, None, None]
 
@@ -191,14 +191,16 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, "create_connection", refuse)
 
 
-def queue(env, name="Lic.char", output="image", style="ordinal"):
+def queue(env, name="Lic.char", output="image", style="ordinal", key=SECRET):
     """One queued run as ComfyUI drives it: validate, IS_CHANGED, then load and decode."""
     loader = env.nodes["OmnicharLoadCharacter"]
     verdict = loader.VALIDATE_INPUTS(name, "")
     assert verdict is True, verdict
     stamp = loader.IS_CHANGED(name, "", output)
     (char,) = loader().load(name, "", output)
-    decoded = env.nodes["OmnicharDecodeCharacter"]().decode(char, style, None, "in the rain")
+    decoded = env.nodes["OmnicharDecodeCharacter"]().decode(
+        char, style, None, "in the rain", license_key=key
+    )
     env.settle()
     return stamp, char, decoded
 
@@ -226,11 +228,11 @@ def test_an_unlicensed_character_runs_as_before_and_never_goes_online(pack, monk
 
     (char,) = loader().load("Ada.char")
     cond, images, refs, sheet, prompt, voice = pack.nodes["OmnicharDecodeCharacter"]().decode(
-        char, style, FakeClip(), "in the rain"
+        char, style, FakeClip(), "in the rain", license_key="ignored for an unlicensed character"
     )
     assert prompt == BASELINE_PROMPT[style]
     assert digest(images) == BASELINE_IMAGES[style]
-    assert digest(sheet) == BASELINE_SHEET and voice is None
+    assert tuple(sheet.shape) == SHEET_SHAPE and voice is None
     image, role, count = pack.nodes["OmnicharCharacterReference"]().pick(refs, 1)
     assert (digest(image), role, count) == BASELINE_PICK
     split = pack.nodes["OmnicharCharacterReferencesSplit"]().split(refs)
@@ -308,9 +310,10 @@ def test_the_licensed_workflow_differs_from_flux_only_in_the_character_and_its_n
     assert notes[0]["widgets_values"] == [
         "Licensed character\n"
         "1. Put your licensed .char in models/characters and pick it here.\n"
-        "2. Click Enter secret on this node and paste the license secret from your share email.\n"
-        "3. Queue. OmniChar checks the license before every run; if it's revoked or expired, "
-        "the run stops with the reason.\n"
+        "2. Paste the license key from your share email into license_key on Decode Character. "
+        "It is never saved with the workflow, so paste it again after reopening.\n"
+        "3. Queue. OmniChar checks the key before every run; with no key, a wrong key, or a "
+        "revoked or expired license, Decode Character stops the run with the reason.\n"
         "Unlicensed characters work as usual and never go online."
     ]
     assert notes[0]["id"] == flux["last_node_id"] + 1 == ours["last_node_id"]
@@ -333,25 +336,49 @@ def test_the_client_version_is_the_pack_version(pack):
 # --- a licensed character ---------------------------------------------------------------------
 
 
-def test_no_secret_stops_the_queue_offline(pack, monkeypatch):
-    no_network(monkeypatch)
-    loader = pack.nodes["OmnicharLoadCharacter"]
-    message = "Lic.char is licensed. Enter the license secret from the share email."
-    assert loader.VALIDATE_INPUTS("Lic.char") == message
+NO_KEY = (
+    "This licensed character can't be decoded: no license key was supplied. Paste the license "
+    "key from the share email into license_key on Decode Character."
+)
+BAD_KEY = (
+    "This licensed character can't be decoded: the license key is not valid. Check the key from "
+    "the share email."
+)
+NOT_VERIFIED = (
+    "This licensed character hasn't been verified. Enter its license key on Decode Character, "
+    "or its secret on Load Character, and queue again."
+)
+
+
+def test_no_key_and_no_secret_fails_on_decode_offline(pack, monkeypatch):
     from omnichar_sdk import CharError
 
-    with pytest.raises(CharError, match="Enter the license secret"):
-        loader().load("Lic.char")
+    no_network(monkeypatch)
+    loader = pack.nodes["OmnicharLoadCharacter"]
+    # Load passes it on unverified: the key may still come from Decode.
+    assert loader.VALIDATE_INPUTS("Lic.char") is True
+    (char,) = loader().load("Lic.char")
+    for key in ("", "   ", None):
+        with pytest.raises(CharError) as excinfo:
+            pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal", license_key=key)
+        assert str(excinfo.value) == NO_KEY
+    with pytest.raises(CharError) as excinfo:
+        pack.nodes["OmnicharApplyCharacterLoRA"]().apply(FakeModel(DOUBLE), char, -1.0)
+    assert str(excinfo.value) == NOT_VERIFIED
     assert pack.server.calls == []
 
 
-def test_a_verified_character_runs_and_reports_once(pack):
+def test_a_verified_character_runs_and_reports_once(pack, monkeypatch):
     pack.licensing.store_secret(LICENSE_ID, SECRET)
+    # Load and Decode both clear it; with no run id from ComfyUI, Decode claims Load's report.
+    stamp, char, decoded = queue(pack)
+    assert pack.server.count("/licenses/usage") == 1
+    _run(monkeypatch, "prompt-1")
     stamp, char, decoded = queue(pack)
     assert math.isnan(stamp)
     assert decoded[4] == BASELINE_PROMPT["ordinal"]
     assert pack.server.count("/licenses/verify") == 1
-    assert pack.server.count("/licenses/usage") == 1
+    assert pack.server.count("/licenses/usage") == 2
     usage = [p for u, p in pack.server.calls if u.endswith("/usage")][0]
     assert usage == {
         "ticket": TICKET, "output": "image", "model": "unspecified", "client": "comfyui"
@@ -362,14 +389,15 @@ def test_a_verified_character_runs_and_reports_once(pack):
 
     # Downstream nodes in the same run report nothing more.
     pack.nodes["OmnicharApplyCharacterLoRA"]().apply(FakeModel(DOUBLE), char, -1.0)
-    pack.nodes["OmnicharDecodeCharacter"]().decode(char, "token")
+    pack.nodes["OmnicharDecodeCharacter"]().decode(char, "token", license_key=SECRET)
     pack.settle()
-    assert pack.server.count("/licenses/usage") == 1
+    assert pack.server.count("/licenses/usage") == 2
 
     # A second queued run: verified from the cache, reported again.
+    _run(monkeypatch, "prompt-2")
     queue(pack, output="image")
     assert pack.server.count("/licenses/verify") == 1
-    assert pack.server.count("/licenses/usage") == 2
+    assert pack.server.count("/licenses/usage") == 3
     status = pack.licensing.status_of(LICENSE_ID)
     assert status == {"stored": True, "verified_until": "2099-01-01T00:00:00.000Z"}
 
@@ -457,9 +485,8 @@ def test_downstream_nodes_refuse_an_unverified_licensed_character(pack):
     from omnichar_sdk import Character, CharError
 
     char = Character.open(pack.models / "characters" / "Lic.char")
-    message = "This licensed character hasn't been verified. Re-queue to check its license."
+    message = NOT_VERIFIED
     for call in (
-        lambda: pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal"),
         lambda: pack.nodes["OmnicharApplyCharacterLoRA"]().apply(FakeModel(DOUBLE), char, -1.0),
         lambda: pack.nodes["OmnicharSaveCharacter"]().save(char, "leak"),
     ):
@@ -486,12 +513,13 @@ def test_a_cleared_character_lasts_the_run_even_past_its_ticket(pack, monkeypatc
     deadline = common._verified[char]
     assert deadline >= started + pack.licensing.RUN_GRACE_SECONDS
 
+    lora = pack.nodes["OmnicharApplyCharacterLoRA"]()
     monkeypatch.setattr(common, "time", types.SimpleNamespace(monotonic=lambda: started + 900))
-    pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal")  # ticket gone, run goes on
+    lora.apply(FakeModel(DOUBLE), char, -1.0)  # ticket gone, run goes on
 
     monkeypatch.setattr(common, "time", types.SimpleNamespace(monotonic=lambda: deadline + 1))
     with pytest.raises(CharError, match="hasn't been verified"):
-        pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal")
+        lora.apply(FakeModel(DOUBLE), char, -1.0)
 
 
 def test_a_refused_usage_report_shows_and_the_next_run_checks_again(pack):
@@ -500,16 +528,15 @@ def test_a_refused_usage_report_shows_and_the_next_run_checks_again(pack):
 
     message = REFUSALS["limit_reached"]
     refusal = (403, {}, json.dumps({"status": "limit_reached", "message": message}).encode())
-    pack.licensing.store_secret(LICENSE_ID, SECRET)
     pack.server.usage = refusal
-    queue(pack)
+    _stamp, char, _decoded = queue(pack)
     status = pack.licensing.status_of(LICENSE_ID)
     assert status["last_error"] == {"status": "limit_reached", "message": message}
 
     pack.server.answers = [refusal]
     with pytest.raises(CharError) as excinfo:
-        pack.nodes["OmnicharLoadCharacter"]().load("Lic.char")
-    assert str(excinfo.value) == message
+        pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal", license_key=SECRET)
+    assert str(excinfo.value) == "This licensed character can't be decoded: " + message
     assert pack.server.count("/licenses/verify") == 2
 
 
@@ -562,6 +589,234 @@ def test_a_damaged_license_block_is_refused_not_run(pack):
     with pytest.raises(CharError, match="unreadable"):
         loader().load("Bad.char")
     assert pack.server.calls == []
+
+
+# --- the license key on Decode Character ---------------------------------------------------
+
+
+def _decode(pack, char, key, **hidden):
+    return pack.nodes["OmnicharDecodeCharacter"]().decode(
+        char, "ordinal", None, "in the rain", license_key=key, **hidden
+    )
+
+
+def _unverified(pack):
+    (char,) = pack.nodes["OmnicharLoadCharacter"]().load("Lic.char")
+    return char
+
+
+def test_the_key_widget_comes_last_so_saved_values_keep_their_places(pack):
+    decode = pack.nodes["OmnicharDecodeCharacter"]
+    names = _widgets(decode)
+    assert names[-1] == "license_key"
+    assert names[:-1] == [
+        "style", "prompt", "arch", "max_references", "size_from", "fit", "voice", "audio_position"
+    ]
+    kind, options = decode.INPUT_TYPES()["optional"]["license_key"]
+    assert kind == "STRING" and options["default"] == ""
+    assert decode.INPUT_TYPES()["hidden"] == {"run_prompt": "PROMPT", "node_id": "UNIQUE_ID"}
+
+
+def test_a_key_alone_clears_a_licensed_character_and_reports_once(pack):
+    char = _unverified(pack)
+    _cond, _images, _refs, sheet, prompt, _voice = _decode(pack, char, SECRET)
+    pack.settle()
+    assert prompt == BASELINE_PROMPT["ordinal"]
+    assert tuple(sheet.shape) == SHEET_SHAPE
+    assert pack.server.count("/licenses/verify") == 1
+    assert pack.server.count("/licenses/usage") == 1
+    verify = [p for u, p in pack.server.calls if u.endswith("/verify")][0]
+    assert verify["secret"] == SECRET and verify["license_id"] == LICENSE_ID
+    # Decode's check clears the character for the rest of the run, as Load's would.
+    pack.nodes["OmnicharApplyCharacterLoRA"]().apply(FakeModel(DOUBLE), char, -1.0)
+    assert not (pack.user / "omnichar" / "licenses.json").exists()
+
+
+def test_decode_verifies_for_the_output_load_was_set_to(pack):
+    (char,) = pack.nodes["OmnicharLoadCharacter"]().load("Lic.char", "", "video")
+    _decode(pack, char, SECRET)
+    verify = [p for u, p in pack.server.calls if u.endswith("/verify")][0]
+    assert verify["output"] == "video"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "not-a-key",
+        "lsk_live_short",
+        SECRET + "\n" + "x",
+        "lsk_test_" + "Pr1v4teS3cret" * 3 + "abcd",  # a test key on a live license
+        LICENSE_ID,
+    ],
+)
+def test_a_malformed_key_is_refused_offline(pack, monkeypatch, key):
+    from omnichar_sdk import CharError
+
+    char = _unverified(pack)
+    no_network(monkeypatch)
+    with pytest.raises(CharError) as excinfo:
+        _decode(pack, char, key)
+    assert str(excinfo.value) == BAD_KEY
+    assert pack.server.calls == []
+
+
+def test_a_wrong_key_is_not_valid(pack):
+    from omnichar_sdk import CharError
+
+    char = _unverified(pack)
+    pack.server.answers = [
+        (403, {}, json.dumps({"status": "wrong_secret", "message": REFUSALS["wrong_secret"]}).encode())
+    ]
+    with pytest.raises(CharError) as excinfo:
+        _decode(pack, char, SECRET)
+    assert str(excinfo.value) == BAD_KEY
+    assert pack.server.count("/licenses/usage") == 0
+    with pytest.raises(CharError, match="hasn't been verified"):
+        pack.nodes["OmnicharApplyCharacterLoRA"]().apply(FakeModel(DOUBLE), char, -1.0)
+
+
+@pytest.mark.parametrize("status", sorted(set(REFUSALS) - {"wrong_secret"}))
+def test_a_refused_license_fails_decode_with_the_servers_reason(pack, status):
+    from omnichar_sdk import CharError
+
+    char = _unverified(pack)
+    pack.server.answers = [
+        (403, {}, json.dumps({"status": status, "message": REFUSALS[status]}).encode())
+    ]
+    with pytest.raises(CharError) as excinfo:
+        _decode(pack, char, SECRET)
+    assert str(excinfo.value) == "This licensed character can't be decoded: " + REFUSALS[status]
+
+
+def test_no_network_fails_decode_closed(pack):
+    import urllib.error
+
+    from omnichar_sdk import CharError
+
+    char = _unverified(pack)
+    pack.server.answers = [urllib.error.URLError("offline")]
+    with pytest.raises(CharError, match="^Can't reach OmniChar to check this license"):
+        _decode(pack, char, SECRET)
+
+
+def test_a_stored_secret_does_not_stand_in_for_the_key(pack):
+    from omnichar_sdk import CharError
+
+    pack.licensing.store_secret(LICENSE_ID, SECRET)
+    (char,) = pack.nodes["OmnicharLoadCharacter"]().load("Lic.char")
+    with pytest.raises(CharError) as excinfo:
+        _decode(pack, char, "")
+    assert str(excinfo.value) == NO_KEY
+
+
+@pytest.mark.parametrize("key", [SECRET, "", "lsk_live_wrong", "lsk_test_" + "a" * 30])
+def test_the_key_is_blanked_from_the_runs_prompt_even_when_refused(pack, key):
+    from omnichar_sdk import CharError
+
+    char = _unverified(pack)
+    run = {
+        "5": {"class_type": "OmnicharDecodeCharacter",
+              "inputs": {"style": "ordinal", "license_key": key, "char": ["1", 0]}},
+        "9": {"class_type": "SaveImage", "inputs": {"license_key": "untouched"}},
+    }
+    try:
+        _decode(pack, char, key, run_prompt=run, node_id="5")
+    except CharError:
+        pass
+    assert run["5"]["inputs"]["license_key"] == ""
+    assert run["5"]["inputs"]["style"] == "ordinal"
+    assert run["9"]["inputs"]["license_key"] == "untouched"
+
+
+def test_scrubbing_tolerates_whatever_comfyui_passes(pack):
+    for run_prompt, node_id in [(None, None), ({}, "5"), ({"5": "x"}, 5), ({"5": {}}, "5"),
+                                ({"5": {"inputs": {"license_key": 3}}}, "5")]:
+        pack.licensing.scrub_key(run_prompt, node_id)
+
+
+def test_an_unlicensed_character_ignores_the_key_and_stays_offline(pack, monkeypatch):
+    no_network(monkeypatch)
+    (char,) = pack.nodes["OmnicharLoadCharacter"]().load("Ada.char")
+    prompt = _decode(pack, char, "anything at all")[4]
+    assert prompt == BASELINE_PROMPT["ordinal"]
+    assert pack.server.calls == []
+
+
+def test_the_key_appears_in_no_error_log_or_output(pack, caplog):
+    import urllib.error
+
+    from omnichar_sdk import CharError
+
+    caplog.set_level(logging.DEBUG)
+    seen = []
+    char = _unverified(pack)
+    decoded = _decode(pack, char, SECRET)
+    pack.settle()
+    seen += [repr(char), decoded[4], json.dumps(pack.licensing.status_of(LICENSE_ID))]
+    for answer in [
+        (403, {}, json.dumps({"status": "revoked", "message": REFUSALS["revoked"]}).encode()),
+        (403, {}, json.dumps({"status": "wrong_secret", "message": "x"}).encode()),
+        (429, {}, b""),
+        urllib.error.URLError(f"echo {SECRET}"),
+        (500, {}, SECRET.encode()),
+    ]:
+        pack.sdk.clear_cache()
+        pack.server.answers = [answer]
+        with pytest.raises(CharError) as excinfo:
+            _decode(pack, char, SECRET)
+        error = excinfo.value
+        seen += [str(error), repr(error), repr(error.__cause__), repr(error.__context__)]
+    text = "\n".join(seen) + caplog.text
+    assert SECRET not in text
+
+
+def test_an_old_sdk_refuses_a_licensed_decode(old_pack):
+    from omnichar_sdk import Character, CharError
+
+    module, models, _licensing = old_pack
+    char = Character.open(models / "characters" / "Lic.char")
+    with pytest.raises(CharError, match="Update omnichar-sdk"):
+        module.NODE_CLASS_MAPPINGS["OmnicharDecodeCharacter"]().decode(
+            char, "ordinal", license_key=SECRET
+        )
+
+
+def test_the_sheets_license_band_shows_only_what_omnichar_answered(pack, tmp_path):
+    tampered = dict(BLOCK, scope={"use": "Unlimited worldwide use", "media": ["everything"]})
+    licensed_copy(FIXTURES / "ada.char", pack.models / "characters" / "Edited.char", tampered)
+    (char,) = pack.nodes["OmnicharLoadCharacter"]().load("Edited.char", "", "image")
+    pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal", license_key=SECRET)
+    decode = sys.modules["omnichar_pack.nodes.decode"]
+    verdict = pack.sdk.verify(
+        pack.sdk.read_license(char.manifest), CHAR_ID, SECRET, "image", "unspecified"
+    )
+    band = decode._license_band(char, verdict)
+    assert band.partner == "Omnicast Talents" and band.license_id == LICENSE_ID
+    assert band.terms == "Cleared for image · valid until 2099-01-01"
+    assert decode._license_band(char, None) is None
+
+
+def test_every_shipped_decode_shows_its_character_sheet(pack):
+    for path in sorted((ROOT / "workflows").rglob("*.json")):
+        wf = json.loads(path.read_text())
+        decodes = [n for n in wf["nodes"] if n["type"] == "OmnicharDecodeCharacter"]
+        if not decodes:
+            continue
+        links = {link[0]: link for link in wf["links"]}
+        for node in decodes:
+            sheet = next(o for o in node["outputs"] if o["name"] == "sheet")
+            assert sheet["links"], path.name
+            for link_id in sheet["links"]:
+                _id, origin, slot, target, _slot, kind = links[link_id]
+                assert (origin, slot, kind) == (node["id"], 3, "IMAGE"), path.name
+                shown = next(n for n in wf["nodes"] if n["id"] == target)
+                assert shown["type"] == "PreviewImage" and shown["title"] == "Character Sheet"
+        # No dangling link ids anywhere: every output link is in the link table.
+        for node in wf["nodes"]:
+            for out in node.get("outputs", []):
+                for link_id in out.get("links") or []:
+                    assert link_id in links, (path.name, node["id"], link_id)
+        assert "lsk_" not in json.dumps(wf), path.name
 
 
 # --- an old omnichar-sdk ----------------------------------------------------------------------
@@ -765,9 +1020,7 @@ def test_a_symlinked_character_is_seen_exactly_as_load_character_sees_it(pack, t
     )
     assert (status, body) == (200, {"licensed": True, "license_id": LICENSE_ID, "name": "link"})
     loader = pack.nodes["OmnicharLoadCharacter"]
-    assert loader.VALIDATE_INPUTS("link.char") == (
-        "link.char is licensed. Enter the license secret from the share email."
-    )
+    assert loader.VALIDATE_INPUTS("link.char") is True
     # char_path keeps Load's confinement: the target itself is outside the character folders.
     status, _ = call(
         pack, "GET", "/omnichar/character-license",
@@ -887,7 +1140,7 @@ def test_end_to_end_against_a_local_server(pack, monkeypatch):
         script[:] = [json.loads(VALID[2])]
         script[0] = (200, script[0])
         (char,) = loader().load("Lic.char")
-        pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal")
+        pack.nodes["OmnicharDecodeCharacter"]().decode(char, "ordinal", license_key=SECRET)
         [t.join(5) for t in threads]
         assert [p for p, _ in received] == ["/v1/licenses/verify", "/v1/licenses/usage"]
         assert received[0][1]["secret"] == SECRET

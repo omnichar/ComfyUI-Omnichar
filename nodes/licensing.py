@@ -11,6 +11,7 @@ import re
 import tempfile
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any
@@ -34,7 +35,7 @@ except ImportError:  # an SDK before 0.1.2: unlicensed characters still work
     )
 
 #: Sent as client_version; a test keeps it equal to pyproject.toml.
-PACK_VERSION = "0.2.1"
+PACK_VERSION = "0.2.2"
 CLIENT = "comfyui"
 #: No Omnichar node knows the checkpoint, and verify requires a model.
 MODEL = "unspecified"
@@ -43,6 +44,12 @@ OLD_SDK = "Update omnichar-sdk to use licensed characters."
 UNREACHABLE = "Can't reach OmniChar to check this license. Connect and try again."
 RATE_LIMITED = "Too many attempts. Try again in a few minutes."
 REPORT_REFUSED = "Omnichar refused the last usage report. Queue again to check the license."
+CANT_DECODE = "This licensed character can't be decoded: "
+NO_KEY = (
+    CANT_DECODE + "no license key was supplied. Paste the license key from the share email into "
+    "license_key on Decode Character."
+)
+BAD_KEY = CANT_DECODE + "the license key is not valid. Check the key from the share email."
 
 #: From the SDK when it has them, so the widget and verify never disagree.
 OUTPUTS: tuple[str, ...] = tuple(sdk_license.OUTPUTS) if sdk_license else ("image", "video")
@@ -188,18 +195,32 @@ def is_licensed(path: Path) -> bool:
 
 
 def precheck(char: Character, name: str) -> str | None:
-    """The reason a licensed character cannot be queued yet, without going online."""
+    """The reason a licensed character cannot be queued, without going online. A missing secret is
+    not one: Decode Character may carry the key, and every node refuses an unverified character."""
     if licensed(char) is None:
         return None
     if sdk_license is None:
         return OLD_SDK
     try:
-        found = sdk_license.read_license(char.manifest)
+        sdk_license.read_license(char.manifest)
     except CharError as error:
         return str(error)
-    if found is None or secret_for(found.license_id) is None:
-        return missing_secret(name)
     return None
+
+
+#: Character -> the output Load Character was set to, so Decode verifies for the same one.
+_outputs: weakref.WeakKeyDictionary[Character, str] = weakref.WeakKeyDictionary()
+
+
+def remember_output(char: Character, output: str) -> None:
+    if output in OUTPUTS:
+        with _lock:
+            _outputs[char] = output
+
+
+def output_for(char: Character) -> str:
+    with _lock:
+        return _outputs.get(char, "image")
 
 
 def _current_run() -> str | None:
@@ -215,38 +236,46 @@ def _current_run() -> str | None:
 
 
 _reported: dict[str, str] = {}
+#: Licenses Load reported on a ComfyUI that names no run; the Decode after it claims that report.
+_unclaimed: set[str] = set()
 
 
-def _first_report(license_id: str) -> bool:
-    """One report per license per queued run, even with two Load nodes on the same character."""
+def _first_report(license_id: str, by_decode: bool = False) -> bool:
+    """One report per license per queued run, with Load and Decode both clearing the character."""
     run = _current_run()
-    if run is None:
-        return True
     with _lock:
+        if run is None:
+            if by_decode:
+                if license_id in _unclaimed:
+                    _unclaimed.discard(license_id)
+                    return False
+                return True
+            _unclaimed.add(license_id)
+            return True
         if _reported.get(license_id) == run:
             return False
         _reported[license_id] = run
     return True
 
 
-def unlock(char: Character, name: str, output: str) -> Character:
-    """Verify a licensed character with Omnichar, mark it usable for this run, report the use."""
-    if sdk_license is None:
-        raise CharError(OLD_SDK)
-    found = sdk_license.read_license(char.manifest)
-    if found is None:
-        return char
+def load_did_not_report(license_id: str) -> None:
+    """Load passed the character on unverified, so the Decode after it must report."""
+    with _lock:
+        _unclaimed.discard(license_id)
+
+
+def _clear(
+    char: Character, found: Any, secret: str, output: str, refused_message, by_decode=False
+) -> Any:
+    """Verify with Omnichar, mark the character usable for this run, report the use once."""
     license_id = found.license_id
-    secret = secret_for(license_id)
-    if secret is None:
-        raise CharError(missing_secret(name))
     try:
         verdict = sdk_license.verify(
             found, found.char_id, secret, output, MODEL, CLIENT, PACK_VERSION
         )
     except sdk_license.LicenseRefused as error:
         _record(license_id, last_error={"status": error.status, "message": error.message})
-        raise CharError(error.message) from None
+        raise CharError(refused_message(error)) from None
     except sdk_license.LicenseRateLimited:
         _record(license_id, last_error={"status": "rate_limited", "message": RATE_LIMITED})
         raise CharError(RATE_LIMITED) from None
@@ -259,7 +288,7 @@ def unlock(char: Character, name: str, output: str) -> Character:
     def refused(status: str, message: str) -> None:
         _record(license_id, last_error={"status": status, "message": message or REPORT_REFUSED})
 
-    if _first_report(license_id):
+    if _first_report(license_id, by_decode):
         sdk_license.report_usage(
             verdict.ticket,
             output,
@@ -269,7 +298,58 @@ def unlock(char: Character, name: str, output: str) -> Character:
             license_id=license_id,
             on_refused=refused,
         )
+    return verdict
+
+
+def license_of(char: Character) -> Any:
+    """The parsed license, or None; with an old SDK, None so unlock refuses it with OLD_SDK."""
+    if sdk_license is None:
+        return None
+    return sdk_license.read_license(char.manifest)
+
+
+def unlock(char: Character, name: str, output: str) -> Character:
+    """Verify a licensed character with the secret stored on this machine."""
+    if sdk_license is None:
+        raise CharError(OLD_SDK)
+    found = sdk_license.read_license(char.manifest)
+    if found is None:
+        return char
+    secret = secret_for(found.license_id)
+    if secret is None:
+        raise CharError(missing_secret(name))
+    _clear(char, found, secret, output, lambda error: error.message)
     return char
+
+
+def unlock_with_key(char: Character, key: Any, output: str) -> Any:
+    """Verify a licensed character with the key wired into Decode; None for an unlicensed one."""
+    if licensed(char) is None:
+        return None
+    if sdk_license is None:
+        raise CharError(OLD_SDK)
+    found = sdk_license.read_license(char.manifest)
+    if found is None:
+        return None
+    key = key.strip() if isinstance(key, str) else ""
+    if not key:
+        raise CharError(NO_KEY)
+    # Checked offline first, so a malformed key or a test key on a live license never goes out.
+    if not SECRET.fullmatch(key) or key.split("_")[1] != found.license_id.split("_")[1]:
+        raise CharError(BAD_KEY)
+
+    def refused(error: Any) -> str:
+        return BAD_KEY if error.status == "wrong_secret" else CANT_DECODE + error.message
+
+    return _clear(char, found, key, output, refused, by_decode=True)
+
+
+def scrub_key(run_prompt: Any, node_id: Any, name: str = "license_key") -> None:
+    """Blank this node's key in the run's prompt, which is what history and saved images record."""
+    node = run_prompt.get(str(node_id)) if isinstance(run_prompt, dict) else None
+    inputs = node.get("inputs") if isinstance(node, dict) else None
+    if isinstance(inputs, dict) and isinstance(inputs.get(name), str) and inputs[name]:
+        inputs[name] = ""
 
 
 # --- routes, as plain functions so they test without aiohttp ----------------------------------

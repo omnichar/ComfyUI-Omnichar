@@ -205,6 +205,25 @@ function askForSecret(node) {
   input.focus();
 }
 
+// Decode Character's license key goes out with the queued prompt only, never into a saved
+// workflow (or the workflow copy inside an image); the node blanks it from the run's prompt.
+const DECODER = "OmnicharDecodeCharacter";
+const KEY = "license_key";
+
+app.registerExtension({
+  name: "omnichar.decodeKey",
+  async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData?.name !== DECODER) return;
+    const created = nodeType.prototype.onNodeCreated;
+    nodeType.prototype.onNodeCreated = function () {
+      const out = created?.apply(this, arguments);
+      const key = widget(this, KEY);
+      if (key) key.serialize = false;
+      return out;
+    };
+  },
+});
+
 app.registerExtension({
   name: "omnichar.license",
   async beforeRegisterNodeDef(nodeType, nodeData) {
