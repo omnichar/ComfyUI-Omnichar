@@ -2,3 +2,4 @@ tests/
 packages/
 .venv-dev/
 .venv-bare/
+node.zip
