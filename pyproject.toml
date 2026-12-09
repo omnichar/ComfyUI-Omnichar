@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-omnichar"
 description = "Load and build consistent characters across FLUX.2, Krea 2 and MiniMax H3 from one .char file: reference images, trained LoRA and voice."
-version = "0.2.2"
+version = "0.2.3"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
