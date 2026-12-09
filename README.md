@@ -1,15 +1,17 @@
 <div align="center">
 
-# ComfyUI Omnichar
+# ComfyUI OmniChar
 
-**One `.char` format for consistent, portable characters.**
+**Consistent characters in ComfyUI: one .char across FLUX.2, Krea 2 and MiniMax H3.**
 
-Official `.char` integration for ComfyUI. Build a character once and keep the same face, body,
-clothes and voice across every model you already use. Currently MiniMax H3, Krea 2, FLUX.2 dev and
-klein 9B / 4B, with consistent voice on MiniMax H3.
+The official ComfyUI custom node for character consistency. Build a character once as a `.char`
+file and keep the same face, body, clothes and voice from shot to shot. Reference images drive
+FLUX.2 Klein (9B and 4B) and MiniMax H3, which also takes the character's voice. A trained LoRA in
+the file applies to FLUX.2 dev and Krea 2, and partly to Z-Image Turbo. For more models, train in
+[OmniChar Studio](https://github.com/omnichar/OmniChar).
 
 [**Install**](#installation) ·
-[**Omnichar Studio**](https://github.com/omnichar/OmniChar) ·
+[**OmniChar Studio**](https://github.com/omnichar/OmniChar) ·
 [**Try it in your browser**](https://cloud.omnichar.org) ·
 [**How licensing works?**](https://www.omnichar.org/licensing) ·
 [**workflows**](workflows)
@@ -22,12 +24,12 @@ klein 9B / 4B, with consistent voice on MiniMax H3.
 [![Discord][discord-shield]][discord-url]
 [![Reddit][reddit-shield]][reddit-url]
 
-<img width="1590" alt="Omnichar nodes in a ComfyUI graph" src="https://raw.githubusercontent.com/omnichar/ComfyUI-Omnichar/main/public/image.png" />
+<img width="1590" alt="OmniChar consistent character nodes in a ComfyUI graph" src="https://raw.githubusercontent.com/omnichar/ComfyUI-Omnichar/main/public/image.png" />
 
 </div>
 
-[website-shield]: https://img.shields.io/badge/Website-omnichar.org-blue?style=flat
-[website-url]: https://omnichar.org
+[website-shield]: https://img.shields.io/badge/Website-www.omnichar.org-blue?style=flat
+[website-url]: https://www.omnichar.org
 [license-shield]: https://img.shields.io/badge/License-GPLv3-blue?style=flat
 [license-url]: LICENSE
 [python-shield]: https://img.shields.io/badge/Python-3.10%2B-blue?style=flat&logo=python&logoColor=white
@@ -40,20 +42,24 @@ klein 9B / 4B, with consistent voice on MiniMax H3.
 [reddit-url]: https://www.reddit.com/r/omnichar/
 
 A `.char` holds a character's reference images, its locked description, and often a trained LoRA.
-Build one here with Encode Character, or in [Omnichar Studio](https://omnichar.org) on your own GPU
-or [Omnichar Cloud](https://cloud.omnichar.org). The same file then feeds FLUX.2, MiniMax H3 and
-anything else that takes references.
+Build one here with Encode Character, or in [OmniChar Studio](https://github.com/omnichar/OmniChar)
+on your own GPU or [OmniChar Cloud](https://cloud.omnichar.org). The same file then feeds FLUX.2,
+MiniMax H3 and anything else that takes reference images.
+
+Need a trained LoRA for your character? Train one across models in
+[OmniChar Studio](https://github.com/omnichar/OmniChar) or
+[OmniChar Cloud](https://www.omnichar.org/lora-training/cloud).
 
 ## Features
 
-- **Character Files**: Open a `.char` built in Omnichar Studio or Cloud
+- **Character Files**: Open a `.char` built in OmniChar Studio or Cloud
 - **Reference Images**: One batch, or one per numbered slot, both from the same resolved set
 - **Positions Kept**: Reference order is preserved, because a prompt addresses images by number
 - **Conditioning**: Wire a CLIP to get conditioning straight out, or take the prompt as text
 - **Trained LoRA**: Applied to MODEL and CLIP when the character carries one
 - **Build Characters**: Encode face, body and wardrobe references into a new `.char`, three slots each
 - **Voice**: Store a short voice clip in the character and send it to MiniMax H3 when the prompt has dialogue
-- **Python Library**: Omnichar's standalone package for `.char` integration, no dependencies
+- **Python Library**: OmniChar's standalone package for `.char` integration, no dependencies
 
 ## Requirements
 
@@ -85,7 +91,7 @@ anything else that takes references.
 
 Put `.char` files in `ComfyUI/models/characters/`. The loader lists whatever is there.
 
-To share one folder with Omnichar Studio, set `INLINE_CHARACTERS_DIR` to its characters directory
+To share one folder with OmniChar Studio, set `INLINE_CHARACTERS_DIR` to its characters directory
 and both read the same files.
 
 ## Nodes
@@ -101,7 +107,7 @@ and both read the same files.
 | Encode Character | `name`, `description`, `resolution`, `face`/`body`/`cloths` (3 slots each), `voice` | `char` |
 | Save Character | `char`, `filename`, `overwrite` | `path` |
 
-Decode Character's `sheet` is the character sheet Omnichar Cloud makes, in the same 1920x1080
+Decode Character's `sheet` is the character sheet OmniChar Cloud makes, in the same 1920x1080
 layout: references, a profile read from the description, a palette, the voice, the models the
 character works with and, for a licensed character, its license. Each reference tile is labelled
 with the image number the prompt uses. Every shipped workflow shows it in a Character Sheet preview.
@@ -131,8 +137,13 @@ Those four go into Encode Character, which writes `sia.char`. Save Character put
 
 Decode Character turns a character into a prompt and a resolved reference list. Models
 that take one batch read `references`. Models with numbered slots, like MiniMax H3, take `refs` into
-a Character References Split node, or a Character Reference node per slot. Edit models that read references as latents, like FLUX.2, take
-`refs` into a Character Reference Latent node on both the positive and the negative conditioning.
+a Character References Split node, or a Character Reference node per slot. Edit models such as
+FLUX.2 read reference images encoded by the VAE (as latents) rather than as pixels: they take `refs`
+into a Character Reference Latent node on both the positive and the negative conditioning.
+
+Decode Character's `arch` input picks which reference set to send. `originals` (the default) sends
+the images the character was built from; a model family name such as `flux2-klein` sends the set
+prepared for that model.
 
 ### Voice
 
@@ -163,10 +174,10 @@ expect a likeness rather than a copy.
 
 ### Licensed characters
 
-A character licensed to you in Omnichar Cloud carries its license inside the `.char`. Decode
+A character licensed to you in OmniChar Cloud carries its license inside the `.char`. Decode
 Character won't decode it without the license key: paste the key from the provider's share email
-(or from **Characters → Licensed → Local apps** in Omnichar Cloud) into `license_key`. Before each
-run, Decode Character sends the license ID from the file and that key to Omnichar, and decodes only
+(or from **Characters → Licensed → Local apps** in OmniChar Cloud) into `license_key`. Before each
+run, Decode Character sends the license ID from the file and that key to OmniChar, and decodes only
 if the license is valid for this character and output. With no key, or a key that isn't valid, the
 run stops on Decode Character.
 
@@ -200,7 +211,7 @@ versions.
 | --- | --- |
 | `This licensed character can't be decoded: no license key was supplied. ...` | Paste the key into `license_key` on Decode Character. |
 | `This licensed character can't be decoded: the license key is not valid. ...` | Copy the key again from the share email. A test key doesn't work on a live license. |
-| `This licensed character can't be decoded: <reason>` | Omnichar's reason, such as a revoked or expired license. Ask the provider. |
+| `This licensed character can't be decoded: <reason>` | OmniChar's reason, such as a revoked or expired license. Ask the provider. |
 | `Can't reach OmniChar to check this license. Connect and try again.` | Get online, then queue again. A check from the last few minutes still counts. |
 | `Too many attempts. Try again in a few minutes.` | Wait, then check the key you entered. |
 | `This licensed character hasn't been verified. ...` | A node other than Decode got the character first. Enter the key on Decode Character, or the secret on Load Character, and queue again. |
@@ -211,7 +222,7 @@ Unlicensed characters work as before, ignore `license_key` and never touch the n
 
 ## Python Library
 
-Omnichar's standalone package for `.char` integration. Install it anywhere, not only in ComfyUI:
+OmniChar's standalone package for `.char` integration. Install it anywhere, not only in ComfyUI:
 
 ```bash
 pip install omnichar-sdk
@@ -226,7 +237,8 @@ Everything else is GPL-3.0-or-later, because ComfyUI is.
 
 ## Links
 
-- [Omnichar Studio](https://omnichar.org)
-- [Omnichar Cloud](https://cloud.omnichar.org)
+- [OmniChar website](https://www.omnichar.org)
+- [OmniChar Studio](https://github.com/omnichar/OmniChar)
+- [OmniChar Cloud](https://cloud.omnichar.org)
 - [ComfyUI](https://github.com/comfyanonymous/ComfyUI)
 - [Report an issue](https://github.com/omnichar/ComfyUI-Omnichar/issues)

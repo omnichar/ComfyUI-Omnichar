@@ -1,16 +1,41 @@
 [project]
 name = "comfyui-omnichar"
-description = "Build a .char character once and use it across image and video models in ComfyUI."
+description = "Load and build consistent characters across FLUX.2, Krea 2 and MiniMax H3 from one .char file: reference images, trained LoRA and voice."
 version = "0.2.2"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 dependencies = ["omnichar-sdk>=0.1.1,<0.2"]
+keywords = [
+  "comfyui",
+  "comfyui-custom-node",
+  "comfyui-nodes",
+  "comfyui-workflow",
+  "consistent-character",
+  "character-consistency",
+  "character-lora",
+  "lora",
+  "flux2",
+  "krea2",
+  "minimax-h3",
+  "reference-images",
+  "ip-adapter-alternative",
+  "text-to-image",
+  "text-to-video",
+  "generative-ai",
+  "char-format",
+  "omnichar",
+  "portable",
+  "open-source",
+]
 
 [project.urls]
+Homepage = "https://www.omnichar.org"
+Documentation = "https://github.com/omnichar/ComfyUI-Omnichar#guide"
 Repository = "https://github.com/omnichar/ComfyUI-Omnichar"
+Issues = "https://github.com/omnichar/ComfyUI-Omnichar/issues"
 
 [tool.comfy]
 PublisherId = "omnichar"
-DisplayName = "Omnichar Character (.char)"
+DisplayName = "OmniChar: Consistent Characters (.char)"
 Icon = "https://raw.githubusercontent.com/omnichar/ComfyUI-Omnichar/main/public/icon.png"
