@@ -67,6 +67,8 @@ KEY_WRAPPERS = ("diffusion_model.", "transformer.", "base_model.model.", "lora_u
 KEY_SUFFIXES = (
     ".lora_A.weight", ".lora_B.weight", ".lora_down.weight", ".lora_up.weight",
     ".lora_a.weight", ".lora_b.weight", ".alpha", ".dora_scale", ".diff", ".diff_b",
+    # LyCORIS LoKr, which Omnichar Studio trains as well and ComfyUI's LoRA loader reads.
+    ".lokr_w1", ".lokr_w1_a", ".lokr_w1_b", ".lokr_w2", ".lokr_w2_a", ".lokr_w2_b",
 )
 
 
